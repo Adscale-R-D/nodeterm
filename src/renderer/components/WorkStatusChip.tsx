@@ -104,6 +104,11 @@ export function WorkStatusChip({
         title={title}
         aria-label={`Status: ${WORK_STATUS_LABELS[s.kind]}${s.note ? ` — ${s.note}` : ''}. Change status`}
         onPointerDown={(e) => e.stopPropagation()}
+        // A click must not move the keyboard here. A focused chip keeps its card the board's
+        // "current" card (focus outranks hover), so the arrows after picking a status walked from
+        // THIS card wherever the pointer had gone; on the canvas it pulled focus out of the terminal.
+        // Tab + Enter still reach it.
+        onMouseDown={(e) => e.preventDefault()}
         onDoubleClick={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()

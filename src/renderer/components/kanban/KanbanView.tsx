@@ -234,9 +234,14 @@ function useMinuteTick(active: boolean): number {
   return now
 }
 
-/** The card the board's keys act FROM: the focused card, else the one under the pointer. */
+/** The card the board's keys act FROM: the focused card, else the one under the pointer. Focus
+ *  counts only when it is the card itself or was reached from the keyboard: a button INSIDE a card
+ *  that took focus from a mouse click (a status chip, an issue chip, a member avatar) is not the
+ *  person choosing that card, and it kept the arrows walking from it wherever the pointer went. */
 function currentBoardCard(active: Element | null): string | null {
-  const focused = active?.closest?.('[data-kanban-card]')?.getAttribute('data-kanban-card')
+  const card = active?.closest?.('[data-kanban-card]')
+  const deliberate = !!card && (card === active || !!active?.matches?.(':focus-visible'))
+  const focused = deliberate ? card?.getAttribute('data-kanban-card') : null
   if (focused) return focused
   const hovered = [...document.querySelectorAll('[data-kanban-card]')].filter((el) => el.matches(':hover'))
   return hovered.at(-1)?.getAttribute('data-kanban-card') ?? null

@@ -12747,21 +12747,26 @@ button.pull-checks__name {
   margin-left: 0;
   max-width: 100%;
 }
-/* On the card the status has its own line, so the note WRAPS instead of being cut: the card grows
-   by a line or two, and the note (what the session is waiting on) is readable without a tooltip. */
+/* On the card the status has its own line, so it reads as ONE run of text: the dot, the label and
+   the note flow inline and wrap back to the chip's left edge, like a sentence, rather than the note
+   hanging in its own column beside the label. */
 .kanban-card__workstatus .work-status-chip {
-  align-items: baseline;
+  display: block;
   white-space: normal;
   border-radius: 9px;
+  padding: 1px 8px 1px 7px;
   text-align: left;
+  overflow-wrap: break-word;
 }
 .kanban-card__workstatus .work-status-dot {
-  align-self: flex-start;
-  margin-top: 5px;
+  margin-right: 5px;
+  vertical-align: 1px;
 }
 .kanban-card__workstatus .work-status-chip__note {
   overflow: visible;
-  overflow-wrap: anywhere;
+}
+.kanban-card__workstatus .work-status-chip__note::before {
+  content: ' ';
 }
 .work-status-chip--button {
   cursor: pointer;

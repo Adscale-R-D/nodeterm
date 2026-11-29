@@ -6061,7 +6061,8 @@ command-bearing opens; this does not add a human-confirm dialog or change mobile
   STATION WAS CLOSED before the flush is scoped by the opener's own project (`stationGone` in
   `runDelivery`), because the closed station resolved `cross-project` and the notice was dropped
   unseen — the usual end of a lane. The notice was scope- and creator-checked when queued, only core
-  composes one, and a restored one is still expired at boot. The longer wait and the closed-station
+  composes one, and since 2026-11-29 a restored one comes back from the durable queue (bound to the
+  same opener session; a deploy restart used to drop them unseen). The longer wait and the closed-station
   rule apply ONLY to outcome notices (`outcomeNotice` on the request, set by `tellOpener`): a
   station-FAILURE notice keeps the 5-minute wait, because its "reassign: close it" option must not
   land long after the station recovered. Rules a refactor must not undo:
@@ -11480,10 +11481,13 @@ What a restart MEANS, per fact — decided beside each fact, stated in its heade
     resumed under its old id delivers. The Server Edition's creator ledger is durable too (patch #6),
     so a restored message from an agent to a node it opened is no longer refused `caller-not-owner`.
   - **Never replayed into a pane**: a board comment (only the local user, typing in THIS app, may
-    trigger one — a message read back off disk must not speak as a person) and an app-composed
-    station notice; both, and a body over 256 KB (written without it), are expired at restore so
+    trigger one — a message read back off disk must not speak as a person) and a station FAILURE
+    notice (its "close it" option must not land after the station recovered); both, and a body over 256 KB (written without it), are expired at restore so
     their row / sender still hears the end. Not flushed at boot: the first flush waits for the
-    target's next `done`.
+    target's next `done`. An OUTCOME notice (`outcomeNotice`: `report-outcome --notify-opener`, a
+    station's work status) IS restored (fork, 2026-11-29): every deploy restart was dropping them
+    unseen. Its source must be a node id, and its flush re-runs every gate against the same opener
+    session.
   - Threat model, stated: the file is as trustworthy as the per-node token files beside it — a
     same-user process can write either. A forged `send` entry still runs every gate at flush.
 - **Station report** (`core/station-outcome-store.ts`, `OUTCOME_FACT`): stored with the station's

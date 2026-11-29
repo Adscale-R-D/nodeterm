@@ -159,7 +159,37 @@ describe('delivery queue across a restart', () => {
     expect(a.delivered).toHaveLength(1)
   })
 
-  it('a board comment and a station notice are expired at restore, never replayed into a pane', async () => {
+  it('an OUTCOME / work-status station notice survives a restart and is delivered to the same opener session', async () => {
+    const a = instance({ now: () => 1000, binding: () => ({ sessionId: 's-A', agentId: 'claude' }) })
+    await a.queue.enqueue(
+      req({ verb: 'station-notice', sourceNodeId: 'station1', targetNodeId: 'opener', outcomeNotice: true, replaceKey: 'work-status:station1' })
+    )
+    const disk = onDisk(a.saved())
+    expect(disk).toHaveLength(1)
+    expect(disk[0].req).toMatchObject({ outcomeNotice: true, replaceKey: 'work-status:station1' })
+    const b = instance({ now: () => 2000, binding: () => ({ sessionId: 's-A', agentId: 'claude' }) })
+    await b.queue.restore(disk)
+    expect(b.expired).toEqual([])
+    await b.queue.onTargetIdle('opener')
+    expect(b.delivered.map((r) => r.verb)).toEqual(['station-notice'])
+  })
+
+  it('a restored work-status notice is still replaced by a newer one for the same station', async () => {
+    const a = instance({ now: () => 1000, binding: () => ({ sessionId: 's-A' }) })
+    await a.queue.enqueue(req({ verb: 'station-notice', sourceNodeId: 'station1', targetNodeId: 'opener', outcomeNotice: true, replaceKey: 'k', body: 'old' }))
+    const b = instance({ now: () => 2000, binding: () => ({ sessionId: 's-A' }) })
+    await b.queue.restore(onDisk(a.saved()))
+    await b.queue.enqueue(req({ verb: 'station-notice', sourceNodeId: 'station1', targetNodeId: 'opener', outcomeNotice: true, replaceKey: 'k', body: 'new' }))
+    await b.queue.onTargetIdle('opener')
+    expect(b.delivered.map((r) => r.body)).toEqual(['new'])
+  })
+
+  it('a station-notice entry naming no node as its source is dropped on read', () => {
+    const e = { req: req({ verb: 'station-notice', sourceNodeId: 'not a node', outcomeNotice: true }), enqueuedAt: 1, ttlMs: 1000, queuedTraceId: 't' }
+    expect(sanitizePersistedQueueEntry(e)).toBeNull()
+  })
+
+  it('a board comment and a station FAILURE notice are expired at restore, never replayed into a pane', async () => {
     const a = instance({ now: () => 1000, binding: () => ({ sessionId: 's-A' }) })
     await a.queue.enqueue(
       req({ verb: 'board-comment', sourceNodeId: 'board-comment:c1', projectId: 'p1', commentId: 'c1', author: 'me', text: '@x hi' })

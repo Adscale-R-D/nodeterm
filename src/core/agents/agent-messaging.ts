@@ -816,8 +816,8 @@ export async function runDelivery(
   // the queue (the usual end of
   // a lane: the station reports, the opener closes it, the notice flushes on the opener's next idle).
   // The notice was scoped and creator-checked when it was queued — a refused one is never queued —
-  // and only core composes one (`STATION_NOTICE_VERB` is no IPC verb; a restored one is expired at
-  // boot), so the vanished station is not evidence against it. It is scoped by the OPENER's own
+  // and only core composes one (`STATION_NOTICE_VERB` is no IPC verb; a restored one was written by
+  // this core before the restart and still carries its binding), so the vanished station is not evidence against it. It is scoped by the OPENER's own
   // project instead; everything about the opener (runtime pane ownership, grant, idle) still runs.
   // Before this, such a notice was refused `cross-project` and dropped, unseen (fork patch,
   // 2026-11-24).
@@ -1194,7 +1194,8 @@ export async function deliverStationNotice(
 
 /** How long an OUTCOME notice waits for its opener to go idle. The ordinary 5 minutes lost the
  *  normal case: a station finishes while its opener is mid-build or mid-tick, which can run far
- *  longer (fork patch, 2026-11-24). Not carried across a restart either way. */
+ *  longer (fork patch, 2026-11-24). Carried across a restart (the durable queue restores outcome
+ *  notices, fork 2026-11-29); a failure notice is still expired at boot. */
 export const STATION_NOTICE_TTL_MS = 2 * 60 * 60_000
 
 /** Guard for the IPC boundary: the request came over a channel, so its shape is asserted here.

@@ -4,6 +4,7 @@ import type { DeliveryTraceInput } from './agent-message-trace'
 import type { DurableFactSpec } from '../durable-state'
 import { isSafeNodeId } from '../../shared/safe-id'
 import { INTEGRATION_MESSAGE_VERB } from '../../shared/integration-principal'
+import { STATION_NOTICE_VERB } from '../../shared/agents/agent-messaging'
 
 /**
  * DELIVER-ON-IDLE — a bounded, per-target queue with a TTL, and never a silent drop.
@@ -74,9 +75,13 @@ import { INTEGRATION_MESSAGE_VERB } from '../../shared/integration-principal'
  *    for a session that resumed under its old id is delivered.
  *  - **Two kinds never flush after a restart**: a board comment (only the local user, typing in THIS
  *    app, may trigger one — a message read back off disk must not be able to speak as a person) and
- *    an app-composed station notice (its monitor's state did not survive). Both, and an entry whose
- *    body was too large to store (`QUEUE_PERSIST_BODY_MAX`), are expired at restore so their row /
- *    sender still hears the end.
+ *    a station FAILURE notice (its monitor's state did not survive, and "close it" must not land
+ *    long after the station recovered). Both, and an entry whose body was too large to store
+ *    (`QUEUE_PERSIST_BODY_MAX`), are expired at restore so their row / sender still hears the end.
+ *    An OUTCOME notice (`outcomeNotice`: `report-outcome --notify-opener` and a station's work
+ *    status) DOES come back (fork, 2026-11-29): it reports a fact the station chose to tell, every
+ *    deploy restart was dropping them unseen, and its flush re-runs the whole gate chain against
+ *    the same opener session (binding) and, on the Server Edition, the durable creator ledger.
  *  - Not flushed at boot: the first flush waits for the target's next `done`, like any entry. A
  *    target that stays idle through the rest of the TTL expires it (sender told).
  *  - A crash inside the save window loses that window; a clean quit flushes synchronously. The file
@@ -235,8 +240,16 @@ export const QUEUE_PERSIST_MAX = 1024
 export const QUEUE_PERSIST_TTL_MAX = 24 * 60 * 60 * 1000
 
 /** The verbs a restored entry may still deliver. See the header: a board comment and a station
- *  notice are expired at restore instead. */
+ *  FAILURE notice are expired at restore instead. */
 const RESTORABLE_VERBS: ReadonlySet<string> = new Set(['send', 'reply', 'notify', INTEGRATION_MESSAGE_VERB])
+
+/** May an entry read back from disk still be delivered? A station notice only when it is an
+ *  outcome notice (report-outcome / work status), never a failure notice. */
+function isRestorableRequest(req: QueuedDeliveryRequest): boolean {
+  const verb = String(req.verb)
+  if (RESTORABLE_VERBS.has(verb)) return true
+  return verb === STATION_NOTICE_VERB && req.outcomeNotice === true
+}
 
 /** An integration principal's send is traced under `integration:<name>`, never a node id. Its
  *  ownership is durable (core/integration/ledger.ts), so unlike a board comment it may flush after
@@ -258,7 +271,8 @@ export function sanitizePersistedQueueEntry(raw: unknown): PersistedQueueEntry |
   if (typeof r.verb !== 'string' || r.verb.length > 40) return null
   if (r.verb === INTEGRATION_MESSAGE_VERB) {
     if (!INTEGRATION_SOURCE_RE.test(r.sourceNodeId)) return null
-  } else if (RESTORABLE_VERBS.has(r.verb) && !isSafeNodeId(r.sourceNodeId)) return null
+  } else if ((RESTORABLE_VERBS.has(r.verb) || r.verb === STATION_NOTICE_VERB) && !isSafeNodeId(r.sourceNodeId))
+    return null
   if (typeof r.sourceTitle !== 'string' || r.sourceTitle.length > 1000) return null
   if (typeof r.body !== 'string' || r.body.length > QUEUE_PERSIST_BODY_MAX) return null
   const req: QueuedDeliveryRequest = {
@@ -613,7 +627,7 @@ export class DeliveryQueue {
       const deliverable =
         remaining > 0 &&
         !p.bodyOmitted &&
-        RESTORABLE_VERBS.has(String(p.req.verb)) &&
+        isRestorableRequest(p.req) &&
         this.depth(p.req.targetNodeId) < this.capacity
       if (!deliverable) {
         // Never inserted into the live lists: a flush running during one of the expiries below

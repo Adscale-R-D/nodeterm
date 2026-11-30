@@ -2121,7 +2121,9 @@ describe('reduceEntry records whether the state transition was verified', () => 
     const b = reduceEntry(a, ev({ kind: 'session', sessionPhase: 'start', verified: true }), 2000)
     expect(b.state).toBeUndefined()
     expect(b.stateVerified).toBe(false)
-    expect(b.verifiedAt).toBe(1000)
+    // …but it IS proof the node holds its token, so `verifiedAt` moves to it: after a reboot the
+    // restored entry has no `verifiedAt` at all, and this start is the only proof there will be.
+    expect(b.verifiedAt).toBe(2000)
   })
 
   describe('idle rescue after a verified session start (resumed CLI idling at its prompt)', () => {

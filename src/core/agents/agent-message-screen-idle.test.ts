@@ -10,7 +10,8 @@ import { decidePreProbe, screenIdleWaivable, SESSION_BOUNDARY_REASON, type Agent
 import { deliverAgentMessage, type DeliveryDeps, type DeliveryRequest, type ReceiptEvent } from './agent-message'
 import { DeliveryQueue, UNKNOWN_STATUS_RETRY_MS, UNKNOWN_STATUS_RETRY_MAX_MS, type CancelTimer, type QueuedDeliveryRequest } from './delivery-queue'
 import { MANAGED_SCRIPT_REVISION } from './hooks/managed-script'
-import type { MirrorEntry } from '../agent-status-mirror'
+import { reduceEntry, type MirrorEntry } from '../agent-status-mirror'
+import type { NormalizedAgentEvent } from '../../shared/agents/normalize'
 import type { PaneOwner } from '../../shared/agents/pane-owner-predicate'
 
 const fixture = JSON.parse(
@@ -69,6 +70,28 @@ describe('screenIdleWaivable — which refusals the screen may answer', () => {
     expect(pre(boundary())).toEqual({ kind: 'targetNotIdleUnknown', reason: SESSION_BOUNDARY_REASON })
     expect(pre(boundary(), true)).toBeNull()
     expect(pre(boundary(), false)?.kind).toBe('targetNotIdleUnknown')
+  })
+  // The real reboot sequence, measured on the Server Edition (2026-11-30): the entry comes off disk
+  // with no `verifiedAt` (it is never written), and the resumed CLI posts one verified SessionStart
+  // and then nothing. Built with the REAL reducer — a fixture carrying a `verifiedAt` from earlier in
+  // the run is what let the test above pass while the box refused every message for hours.
+  it('a restored entry + a verified SessionStart (the reboot path): waived with the screen', () => {
+    const start = {
+      kind: 'session',
+      sessionPhase: 'start',
+      nodeId: 'n1',
+      agentId: 'claude',
+      sessionId: 's1',
+      verified: true,
+      clientRevision: MANAGED_SCRIPT_REVISION
+    } as unknown as NormalizedAgentEvent
+    const after = reduceEntry({ ...restored(), state: undefined, stateExpired: true } as MirrorEntry, start, 2000)
+    expect(after.restored).not.toBe(true)
+    expect(pre(after)).toEqual({ kind: 'targetNotIdleUnknown', reason: SESSION_BOUNDARY_REASON })
+    expect(pre(after, true)).toBeNull()
+    // An UNVERIFIED start proves nothing: still refused, screen or not.
+    const unverified = reduceEntry(restored(), { ...start, verified: false } as NormalizedAgentEvent, 2000)
+    expect(pre(unverified, true)?.kind).toBe('targetStatusStale')
   })
   it('a status restored from disk (server restart), and an expired one: waived', () => {
     expect(pre(restored())?.kind).toBe('targetStatusStale')

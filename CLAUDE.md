@@ -2878,6 +2878,13 @@ person typed into it. Rules a refactor must keep:
   never-folded board-log row. A busy target is not watched; its own turn end flushes it.
 - The dep rides `ptyPaneProbeDeps`, which both shells spread, so neither can forward the pane read
   and forget the screen read.
+- **A verified SessionStart stamps `verifiedAt`** (2026-11-30). `verifiedAt` is never written to
+  disk, so after a machine reboot the restored entry has none; the resumed CLI's verified
+  SessionStart cleared `restored` without proving anything, the refusal became `targetStatusStale`
+  on an entry "observed this run", and the waiver above does not lift that — every message and
+  station notice to a resumed idle session expired (measured on the Server Edition). With the stamp
+  the refusal is the session-boundary `targetNotIdleUnknown`, which the idle screen lifts. Test it
+  through the real reducer, not a fixture that already carries a `verifiedAt`.
 
 **A board comment that @mentions a session is a message from a PERSON** (`@shared/board-comment`,
 `deliverBoardCommentFromUi` in `core/agents/agent-messaging.ts`). The comment composer's @ picker

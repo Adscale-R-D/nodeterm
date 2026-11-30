@@ -714,13 +714,19 @@ function reduceEffectiveEntry(
     // SessionStart / SessionEnd both reset the node to idle (renderer: setState(id, undefined)).
     // The proof goes with the state it was about, and `false` is passed EXPLICITLY rather than
     // `ev.verified`: this commits idle, and "the idle was verified" is not a claim worth making.
-    // `verifiedAt` stays — "this node has proven itself at least once" survives a session boundary
-    // and is what makes a refusal retryable.
+    // `verifiedAt` survives a session boundary ("this node has proven itself at least once") and is
+    // what makes a refusal retryable; a verified boundary moves it forward (below).
     commitState(undefined, false)
+    // A VERIFIED boundary is still proof of the node's identity, so it stamps `verifiedAt` (the
+    // state it commits stays unverified). Without it a CLI resumed after a machine reboot — whose
+    // restored entry carries no `verifiedAt`, that field is never written to disk — posts this
+    // SessionStart and then nothing, and every message to it was refused `targetStatusStale`, a
+    // refusal the screen-idle waiver does not lift for an entry observed this run. With it the
+    // refusal is the session-boundary `targetNotIdleUnknown`, which the idle screen does lift.
+    if (ev.verified === true) next.verifiedAt = now
     next.awaitingInput = undefined
     delete next.turnId
-    // The boundary proves nothing about a state (and leaves `verifiedAt` alone), but a VERIFIED
-    // start arms the idle rescue above.
+    // The boundary proves nothing about a state, but a VERIFIED start arms the idle rescue above.
     if (ev.sessionPhase === 'start' && ev.verified === true && ev.sessionId) {
       next.sessionStarted = { sessionId: ev.sessionId, agentId: ev.agentId, at: now }
     }

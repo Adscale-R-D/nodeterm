@@ -10505,7 +10505,7 @@ Rules a refactor must not undo:
   new argument; a user's unlink tombstone still wins; (3) links recorded for another repository than
   the board's current one are not shown (a number means nothing there); (4) a declared PR the list
   read's window (50 open + 30 recent) misses is read ONE BY ONE inside the same pass
-  (`readPullBoard`: `PULL_ONE_QUERY`, at most `DECLARED_READS_PER_PASS`, a finished PR never re-read,
+  (`readPullBoard`: `PULL_ONE_QUERY`, at most `DECLARED_READS_PER_PASS` per pass, the longest-waiting numbers first so open PRs past the cap take turns and keep their last status between turns, a finished PR never re-read,
   GitHub's NOT_FOUND cached for an hour, a failed single read never fails the list read), and the
   results ride `PullStatusRead.open`/`recent` so the memory, the wait notes and the chase see them
   like any listed PR; (5) declared numbers are PINNED: `rememberedForBoard` keeps a declared merge

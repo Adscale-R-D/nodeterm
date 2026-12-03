@@ -62,6 +62,9 @@ type PullRepositoryState = {
   saving: Promise<void>
   /** Declared numbers GitHub answered NOT_FOUND for, and when. */
   missing: Map<number, number>
+  /** When each declared number was last picked for a single-PR read (host clock): the pass picks
+   *  the longest-waiting ones, so open PRs beyond the cap take turns instead of starving. */
+  declaredPickedAt: Map<number, number>
   /** No retry read for unresolved declared PRs before this (host clock). */
   declaredRetryAt?: number
 }
@@ -137,8 +140,8 @@ export class GitHubPullStatusTracker {
   /**
    * The declared PRs a list read (`listed`, just returned) did not reach and that still need a
    * single-PR read: neither listed, nor remembered as finished (a finished PR's state is final and the
-   * memory already holds it), nor recently answered "no such PR". Capped at `DECLARED_READS_PER_PASS`,
-   * lowest numbers last (old PRs change least).
+   * memory already holds it), nor recently answered "no such PR". Capped at `DECLARED_READS_PER_PASS`;
+   * the longest-waiting numbers go first, so every open declared PR is read within a few passes.
    */
   async declaredToRead(key: string, listed: PullStatusRead): Promise<number[]> {
     const pinned = this.options.pinned?.(key)
@@ -153,10 +156,19 @@ export class GitHubPullStatusTracker {
     for (const [number, at] of state.missing) {
       if (now - at >= DECLARED_MISSING_TTL_MS) state.missing.delete(number)
     }
-    return [...pinned]
+    for (const number of [...state.declaredPickedAt.keys()]) {
+      if (!pinned.has(number)) state.declaredPickedAt.delete(number)
+    }
+    // Never-read numbers first, then the ones read longest ago; newest number breaks a tie. Sorting by
+    // number alone read the same ten open PRs on every pass, so an open PR below them was never read
+    // for as long as ten higher ones stayed open (its card said "not read yet" for a day).
+    const picked = [...pinned]
       .filter((number) => !seen.has(number) && !finished.has(number) && !state.missing.has(number))
-      .sort((a, b) => b - a)
+      .sort((a, b) =>
+        (state.declaredPickedAt.get(a) ?? -Infinity) - (state.declaredPickedAt.get(b) ?? -Infinity) || b - a)
       .slice(0, DECLARED_READS_PER_PASS)
+    for (const number of picked) state.declaredPickedAt.set(number, now)
+    return picked
   }
 
   /** GitHub answered "no such pull request" for a declared number. */
@@ -373,9 +385,17 @@ export class GitHubPullStatusTracker {
       this.persist(key, state)
     }
     const rememberedByNumber = new Map(remembered.map((pull) => [pull.number, pull]))
+    const listedNumbers = new Set(listed.map((pull) => pull.number))
+    // A declared open PR this pass did not read (the single reads take turns, see `declaredToRead`)
+    // keeps the status its last read gave it, unless the memory has since seen it finish.
+    const carried = state.pulls.filter((pull) => pinned.has(pull.number) && !listedNumbers.has(pull.number) &&
+      (pull.lifecycle === 'open' || pull.lifecycle === 'draft') &&
+      (rememberedByNumber.get(pull.number)?.lifecycle ?? pull.lifecycle) === pull.lifecycle)
+    for (const pull of carried) listedNumbers.add(pull.number)
     const pulls = [
       ...listed.map((pull) => withObservations(pull, rememberedByNumber.get(pull.number))),
-      ...rememberedForBoard(remembered, new Set(listed.map((pull) => pull.number)), now, pinned)
+      ...carried,
+      ...rememberedForBoard(remembered, listedNumbers, now, pinned)
     ]
     const nextNumbers = new Set(pulls.map((pull) => pull.number))
     const changed = [
@@ -433,7 +453,8 @@ export class GitHubPullStatusTracker {
     if (!state) {
       state = {
         pulls: [], stale: false, access: { ci: true, merge: true }, truncated: false,
-        chase: null, owed: false, generation: 0, saving: Promise.resolve(), missing: new Map()
+        chase: null, owed: false, generation: 0, saving: Promise.resolve(), missing: new Map(),
+        declaredPickedAt: new Map()
       }
       this.states.set(key, state)
     }

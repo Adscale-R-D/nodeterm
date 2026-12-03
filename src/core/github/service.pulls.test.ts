@@ -519,6 +519,27 @@ describe('GitHubIssueService — declared PRs on a board WITHOUT GitHub sync', (
     await vi.waitFor(() => expect(h.client.singleReads).toContain(1421))
   })
 
+  it('more open declared PRs than one pass reads: they take turns, and each keeps its last status', async () => {
+    // Twelve open PRs, ten single reads a pass. Picking by number read the same ten forever, so the
+    // two lowest stayed "not read yet" for as long as the others stayed open (#1535 on a real board).
+    const numbers = Array.from({ length: 12 }, (_, i) => 1500 + i)
+    const h = unsynced([{ nodeId: 'sink-1', pulls: numbers }])
+    await h.service.pullStatus({ projectId: 'project-1' })
+    await vi.waitFor(() => expect(h.client.singleReads).toHaveLength(10))
+    await flush()
+    expect(h.client.singleReads).not.toContain(1500)
+    h.client.singleReads = []
+    h.advance(DECLARED_ONLY_READ_MS)
+    await h.service.pullStatus({ projectId: 'project-1' })
+    await vi.waitFor(() => expect(h.client.singleReads).toHaveLength(10))
+    await flush()
+    expect(h.client.singleReads).toEqual(expect.arrayContaining([1500, 1501]))
+    const board = await h.service.pullStatus({ projectId: 'project-1' })
+    for (const number of numbers) {
+      expect(board.pulls.find((p) => p.number === number)).toMatchObject({ lifecycle: 'open', ci: 'failed' })
+    }
+  })
+
   it('nothing declared: the host refuses as before, and resolves no credential', async () => {
     const h = unsynced([])
     await expect(h.service.pullStatus({ projectId: 'project-1' })).rejects.toMatchObject({ code: 'invalid-configuration' })

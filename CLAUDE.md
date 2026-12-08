@@ -2845,6 +2845,23 @@ a node deleted before it starts keeps it until the TTL. A `targetStatusStale` ta
 started a moment ago (`--run-now`, `run`) that has not posted its first hook — is queued too, with the
 ordinary TTL: a retry cannot help before that hook, and its first verified `done` flushes the queue.
 Both shells wire `heldLaunch`.
+**A node that will start when its project is opened waits the same way** (fork, 2026-12-08;
+`awaitsColdStart`). The VM this fork runs on is off overnight, so every session ends with the machine
+and comes back only when the canvas cold-restores it, i.e. when a person opens the board. An agent
+TERMINAL node (stored `agentId`, kind terminal) with no live session and no ownership proof is
+`targetNotStarted` too, so its messages queue for 24 hours instead of being refused
+`unproven-target-owner` every minute (measured: 74 minutes of refusals for a session that had granted
+itself to the sink). One exception, `principalRestarts`: a principal's send to a node it OPENED stays
+refused, because that refusal is what tells it to `resume` the node; only a literal `false` (an
+adopted row, i.e. a node that granted itself) lets the send wait, so a shell that does not wire it
+refuses as before. A resumed CLI posts its `SessionStart` and then nothing, so `targetNotStarted` is
+WATCHED like an unknowable status (`RETRY_ON_UNKNOWN`), and a session start restarts the target's
+watch from its first step (`DeliveryQueue.kick`, from `onMessagingAgentEvent`): the backoff grown
+while the node was down (up to 15 minutes) does not delay the message once it is back. The flush
+re-runs every gate against the pane the cold restore proved. A plain terminal or any other node kind
+stays refused. Unlike a held launch, such a node usually has a known session (the restored mirror
+entry's), so its queued entry carries a binding and survives a server restart; a cold restore resumes
+the same session id, so the binding still matches when it lands.
 
 **A status that cannot be KNOWN is answered by the pane's screen** (fork patch, 2026-11-24;
 `screenIdleWaivable` in `agent-message-decide.ts`, `PtyManager.composerIdle`, `readClaudeIdle` in
@@ -2861,7 +2878,11 @@ person typed into it. Rules a refactor must keep:
   server went down; only a question dialog has been captured live, a permission prompt has not), a
   live `working`/`waiting`/`blocked`, an `idle_prompt`-inferred `done`, a
   node that never posted, a stale hook script, a missing token file, and an unverified node observed
-  THIS run all keep their refusal.
+  THIS run all keep their refusal. One exception to the last (fork, 2026-12-08): a `done` nodeterm
+  read off the transcript's interrupt marker (`MirrorEntry.interruptedAt`, set only for a
+  `coreDerived` interrupt) is waived once `INTERRUPT_SCREEN_GRACE_MS` (60 s) has passed. Claude posts
+  nothing after an Esc, so an interrupted and then idle session never flushed its queue; the minute
+  is left for the person to type their own correction first, whose verified turn clears the marker.
 - **The screen is read only after gate 1 proved the agent owns the pane** (one pane-owner probe,
   reused by the gate), and only for an agent with a measured screen reader (`readsScreenDialogs`,
   claude). Idle = a live input box, no dialog, nothing typed (`readClaudeComposer` → `empty`), and no
@@ -3652,9 +3673,10 @@ its agent status" under Hosted team relay.
     refused 09:22:26; another day, 2 h 43 min of refusals after an Esc). The four core-made state
     emitters set it: this interrupt, `recordQuestionResult`, the grok permission gate's synthetic
     events and cursor's approval watch. A hook POST cannot set it, and a POST with no stamp still
-    clears the revision. The interrupt's refusal is now `targetStatusStale` (queued), and the
-    message waits for the node's next verified turn: the idle screen does NOT lift it, because the
-    entry was observed this run. `core/agents/core-derived-revision.test.ts`.
+    clears the revision. The interrupt's refusal is now `targetStatusStale` (queued). The message
+    goes in at the node's next verified `done`, or, if nobody types, once the pane shows an idle
+    prompt a minute after the Esc (`interruptedAt`; see "A status that cannot be KNOWN" under Agent
+    support). `core/agents/core-derived-revision.test.ts`.
   - **`--after` does NOT release on an interrupted turn** (decision, 2026-09-30): the person
     stopped it, usually to redirect it, and the dependent would start on unfinished work — #521's
     reasoning for an errored turn. It is its OWN annotation, `agentStatus.lastTurnInterrupted`

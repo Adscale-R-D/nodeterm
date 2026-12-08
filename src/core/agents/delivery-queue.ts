@@ -364,7 +364,10 @@ const REQUEUE_ON: ReadonlySet<AgentMessageOutcome['kind']> = new Set(
  */
 const RETRY_ON_UNKNOWN: ReadonlySet<AgentMessageOutcome['kind']> = new Set([
   'targetNotIdleUnknown',
-  'targetStatusStale'
+  'targetStatusStale',
+  // A target that has not started yet: once a person opens its project it is cold-restored, and a
+  // resumed CLI posts its SessionStart and then nothing (`kick` restarts the watch on that start).
+  'targetNotStarted'
 ])
 
 /** How often a queue held only by an unknowable status is checked: first after this, then doubling
@@ -653,6 +656,20 @@ export class DeliveryQueue {
    *  will flush it (an unknowable status), else leave it to the target's next `done`. */
   heldBy(nodeId: string, outcome: AgentMessageOutcome['kind']): void {
     if (RETRY_ON_UNKNOWN.has(outcome)) this.watch(nodeId)
+  }
+
+  /**
+   * The target's agent just started a session (a cold restore after a reboot, a held launch going
+   * out): restart its watch from the first step, so a message that waited for the start is read for
+   * at the next check, not up to `UNKNOWN_STATUS_RETRY_MAX_MS` later on a backoff grown while the
+   * node was down. Nothing queued ⇒ nothing armed.
+   */
+  kick(nodeId: string): void {
+    if (this.depth(nodeId) === 0) return
+    this.watches.get(nodeId)?.()
+    this.watches.delete(nodeId)
+    this.watchSteps.delete(nodeId)
+    this.watch(nodeId)
   }
 
   /**

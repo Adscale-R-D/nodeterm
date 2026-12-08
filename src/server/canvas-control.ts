@@ -337,6 +337,9 @@ export async function initServerCanvasControl(
     standDown: deps.ownsDurableState === false
   })
   messaging.principalOwnsTarget = (principal, nodeId, key) => integrationLedger.ledger.owns(principal, nodeId, key)
+  // A node the principal OPENED it restarts itself (`resume`), so its send stays refused while the
+  // node is down; a node that only granted itself (an adopted row) waits in the queue instead.
+  messaging.principalRestarts = (principal, nodeId) => integrationLedger.ledger.ownerOf(nodeId)?.principal === principal
   // A session's own card links (`link-pr`, `link-jira`; src/server/node-link-verbs.ts).
   const nodeLinks = openNodeLinkStore(platform().userDataDir, { standDown: deps.ownsDurableState === false })
   // Every card's Jira tickets: the principals' (per key, merged per node) and the sessions' own.

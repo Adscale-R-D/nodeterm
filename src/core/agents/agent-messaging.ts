@@ -156,6 +156,24 @@ export interface MessagingStoredNode {
   id: string
   title?: string
   agentId?: string
+  /** The node kind as persisted; absent = a terminal (the serializers' default). */
+  kind?: string
+}
+
+/**
+ * Will this node get a pane on its own once a person opens its project? An agent terminal node with
+ * no session (it ended with the machine, or the session reaper took it) is cold-restored by the
+ * canvas when it mounts, which spawns its pane and records its owner. Read from the stored node set,
+ * which says nothing about ownership: it only decides WAIT versus refuse for a target with no live
+ * pane, and the flush re-runs every gate against the pane the spawn proves.
+ */
+export function awaitsColdStart(
+  projects: readonly { id: string; nodes: readonly MessagingStoredNode[] }[],
+  projectId: string,
+  nodeId: string
+): boolean {
+  const node = projects.find((p) => p.id === projectId)?.nodes.find((n) => n.id === nodeId)
+  return !!node && (node.kind ?? 'terminal') === 'terminal' && typeof node.agentId === 'string' && node.agentId !== ''
 }
 
 /**
@@ -236,6 +254,13 @@ export interface AgentMessagingDeps {
    * Optional; absent ⇒ such a target is refused `unproven-target-owner` as before.
    */
   heldLaunch?(projectId: string, nodeId: string): boolean
+  /**
+   * May an integration principal restart this node ITSELF (`resume`: a node it opened, not one that
+   * granted itself to it)? Then a send to the node while it has no session is refused as before,
+   * because that refusal is what tells the principal to resume it. Only a literal `false` lets such
+   * a send wait for the node to cold-start (`awaitsColdStart`); absent ⇒ refused as before.
+   */
+  principalRestarts?(principal: string, nodeId: string, key?: string): boolean
   /**
    * Optional shell-specific creator gate. Server Edition supplies its caller→target creator ledger
    * (durable since fork patch #6) so message delivery cannot type into a session the caller did not spawn. Desktop omits
@@ -507,7 +532,7 @@ async function readyByScreen(nodeId: string, deps: AgentMessagingDeps): Promise<
   const entry = (deps.mirrorEntry ?? coreMirrorEntry)(nodeId)
   const pre = decidePreProbe({ targetLive: true, target: entry, tokenFilePresent: nodeTokenFilePresent(nodeId) })
   if (pre === null) return true
-  if (!screenIdleWaivable(pre, entry)) return false
+  if (!screenIdleWaivable(pre, entry, (deps.now ?? Date.now)())) return false
   const agentId =
     deps.projects().flatMap((p) => p.nodes).find((n) => n.id === nodeId)?.agentId ?? entry?.agentId ?? ''
   const probeMs = deps.paneProbeTimeoutMs?.(nodeId) ?? PANE_PROBE_TIMEOUT_MS
@@ -551,7 +576,8 @@ export async function restoreDeliveryQueue(
  * designed direction) but can never confirm a delivery (fail-closed, the receipt's).
  */
 export function onMessagingAgentEvent(
-  e: Pick<NormalizedAgentEvent, 'nodeId' | 'state' | 'newTurn' | 'verified'>,
+  e: Pick<NormalizedAgentEvent, 'nodeId' | 'state' | 'newTurn' | 'verified'> &
+    Partial<Pick<NormalizedAgentEvent, 'kind' | 'sessionPhase'>>,
   queue: DeliveryQueue | null = deliveryQueue
 ): void {
   if (!e?.nodeId) return
@@ -568,6 +594,10 @@ export function onMessagingAgentEvent(
   // is actually still-not-deliverable (an unverified or inferred idle) simply re-queues — this only
   // needs to be a cheap "maybe now" nudge, not a precise idle verdict.
   if (e.state === 'done') void queue?.onTargetIdle(e.nodeId)
+  // A session STARTED (a cold restore, a resume): its CLI posts nothing more until its next turn,
+  // so a message waiting for it is re-read for on the watch's first step rather than its backoff.
+  // Only a read-only screen check follows; the flush re-runs every gate.
+  if (e.kind === 'session' && e.sessionPhase === 'start') queue?.kick(e.nodeId)
 }
 
 // ── The per-node delivery lock ────────────────────────────────────────────────────────────────
@@ -873,10 +903,19 @@ export async function runDelivery(
       // `targetNotStarted`, which the queue holds, and the flush re-runs this whole chain against
       // the pane the spawn will have proven. Only for NO owner and NO session — a live pane whose
       // owner is unproven or disputed stays refused, which is the security property this gate is.
+      // A node that will start when a person opens its project (`awaitsColdStart`: an agent node
+      // whose session ended with the machine) waits the same way. Not for a principal that can
+      // restart the node itself: its refusal is what tells it to `resume`.
+      const willStart =
+        !!projectId &&
+        (deps.heldLaunch?.(projectId, req.targetNodeId) === true ||
+          (awaitsColdStart(projects, projectId, req.targetNodeId) &&
+            (!integration ||
+              deps.principalRestarts?.(integration.principal, req.targetNodeId, integration.key) === false)))
       if (
         projectId &&
         !owner &&
-        deps.heldLaunch?.(projectId, req.targetNodeId) &&
+        willStart &&
         !(await deps.hasLiveSession(req.targetNodeId))
       ) {
         // A principal's registration for the project IS its messaging consent (no switch).

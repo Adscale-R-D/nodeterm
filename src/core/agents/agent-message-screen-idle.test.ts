@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { readClaudeIdle } from '../../shared/agents/claude-screen'
-import { decidePreProbe, screenIdleWaivable, SESSION_BOUNDARY_REASON, type AgentMessageOutcome } from './agent-message-decide'
+import { decidePreProbe, screenIdleWaivable, SESSION_BOUNDARY_REASON, INTERRUPT_SCREEN_GRACE_MS, type AgentMessageOutcome } from './agent-message-decide'
 import { deliverAgentMessage, type DeliveryDeps, type DeliveryRequest, type ReceiptEvent } from './agent-message'
 import { DeliveryQueue, UNKNOWN_STATUS_RETRY_MS, UNKNOWN_STATUS_RETRY_MAX_MS, type CancelTimer, type QueuedDeliveryRequest } from './delivery-queue'
 import { MANAGED_SCRIPT_REVISION } from './hooks/managed-script'
@@ -114,6 +114,30 @@ describe('screenIdleWaivable — which refusals the screen may answer', () => {
     // No token file, stale script: not the screen's to answer.
     expect(decidePreProbe({ targetLive: true, target: restored(), tokenFilePresent: false, screenIdle: true })?.kind).toBe('targetStatusUnverified')
     expect(pre({ updatedAt: 1000, stateVerified: false, clientRevision: 1 }, true)?.kind).toBe('targetHookScriptStale')
+  })
+  // An Esc fires no hook; nodeterm reads the interrupt off the transcript (`turnInterruptEvent`,
+  // `coreDerived`). The node then posts nothing until someone types, so a message would wait for a
+  // turn that may never come. After a minute (time for the person to type their own correction) the
+  // idle screen stands in for the `done` Claude never sent. Built with the REAL reducer.
+  it('an interrupt nodeterm read off the transcript: the screen may answer, but only after a minute', () => {
+    const working = verifiedDone({ state: 'working' })
+    const interrupt = { kind: 'state', state: 'done', interrupted: true, coreDerived: true, nodeId: 'n1', agentId: 'claude', sessionId: 's1' } as NormalizedAgentEvent
+    const after = reduceEntry(working, interrupt, 2000)
+    expect(after.interruptedAt).toBe(2000)
+    const at = (now: number, screenIdle = true) =>
+      decidePreProbe({ targetLive: true, target: after, tokenFilePresent: true, screenIdle, now })
+    expect(at(2000 + INTERRUPT_SCREEN_GRACE_MS - 1)?.kind).toBe('targetStatusStale')
+    expect(at(2000 + INTERRUPT_SCREEN_GRACE_MS)).toBeNull()
+    expect(at(2000 + 10 * INTERRUPT_SCREEN_GRACE_MS, false)?.kind).toBe('targetStatusStale')
+    // The person typed: the verified new turn clears the marker, and the turn's own end flushes.
+    const typed = reduceEntry(after, { kind: 'state', state: 'working', newTurn: true, verified: true, clientRevision: MANAGED_SCRIPT_REVISION, nodeId: 'n1', agentId: 'claude', sessionId: 's1' } as NormalizedAgentEvent, 3000)
+    expect(typed.interruptedAt).toBeUndefined()
+  })
+  it('an interrupted done some hook POSTED, unverified, is not the screen\'s to answer', () => {
+    const posted = { kind: 'state', state: 'done', interrupted: true, verified: false, clientRevision: MANAGED_SCRIPT_REVISION, nodeId: 'n1', agentId: 'claude', sessionId: 's1' } as NormalizedAgentEvent
+    const after = reduceEntry(verifiedDone({ state: 'working' }), posted, 2000)
+    expect(after.interruptedAt).toBeUndefined()
+    expect(decidePreProbe({ targetLive: true, target: after, tokenFilePresent: true, screenIdle: true, now: 10_000_000 })?.kind).toBe('targetStatusStale')
   })
   it('the predicate itself, directly', () => {
     expect(screenIdleWaivable({ kind: 'targetBusy', state: 'working' }, restored())).toBe(false)
@@ -285,6 +309,24 @@ describe('DeliveryQueue — a queue nothing will flush is WATCHED, silently', ()
     const seen: number[] = []
     for (let i = 0; i < 7; i++) seen.push(await h.fire())
     expect(seen.slice(-2)).toEqual([UNKNOWN_STATUS_RETRY_MAX_MS, UNKNOWN_STATUS_RETRY_MAX_MS])
+  })
+  it('a target that has not STARTED is watched, and its session start restarts the watch from the first step', async () => {
+    let ready = false
+    const h = queue(() => ready)
+    await h.q.enqueue(h.req)
+    h.q.heldBy('n-dst', 'targetNotStarted')
+    expect(await h.fire()).toBe(UNKNOWN_STATUS_RETRY_MS)
+    expect(await h.fire()).toBe(UNKNOWN_STATUS_RETRY_MS * 2)
+    expect(await h.fire()).toBe(UNKNOWN_STATUS_RETRY_MS * 4)
+    // A person opened the board: the node cold-restored and posted its SessionStart.
+    h.q.kick('n-dst')
+    expect(h.watchTimers().map((t) => t.ms)).toEqual([UNKNOWN_STATUS_RETRY_MS])
+    ready = true
+    expect(await h.fire()).toBe(UNKNOWN_STATUS_RETRY_MS)
+    expect(h.delivered).toEqual(['update'])
+    // Nothing queued: a kick arms nothing.
+    h.q.kick('n-dst')
+    expect(h.watchTimers()).toEqual([])
   })
   it('a BUSY target is not watched: its own turn end flushes it', async () => {
     const h = queue(() => true)

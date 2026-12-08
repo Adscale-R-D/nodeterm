@@ -106,6 +106,15 @@ export interface MirrorEntry {
    */
   stateVerified?: boolean
   /**
+   * When this entry's `done` came from an interrupt nodeterm read off the transcript itself
+   * (`turnInterruptEvent`, `coreDerived`) rather than from a hook POST. Claude posts nothing after
+   * an Esc, so no verified `done` comes until the node's next turn; messaging lets the pane's idle
+   * screen stand in for it once this is `INTERRUPT_SCREEN_GRACE_MS` old (`screenIdleWaivable`).
+   * Written on the same edge as the state and cleared by every other state commit; runtime only
+   * (never on disk: a restored entry is waivable on its own).
+   */
+  interruptedAt?: number
+  /**
    * The revision of the managed hook script that posted the event behind the current `state`
    * (`ev.clientRevision`). `undefined` = no stamp, which is what a script predating per-node
    * identity sends — and the ONLY thing that separates "this session cannot read a token" from
@@ -617,6 +626,8 @@ function reduceEffectiveEntry(
     // it was. `restored` means "this state came off disk", not "we have heard something since
     // boot", and gate 2 will read it as the former.
     delete next.restored
+    if (state === 'done' && ev.interrupted === true && ev.coreDerived === true) next.interruptedAt = now
+    else delete next.interruptedAt
   }
   // Unrelated tool hooks (including untagged child hooks) are not answers. Keep both
   // the state and its original evidence/identity until a correlated result or explicit reset.

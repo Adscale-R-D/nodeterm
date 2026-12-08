@@ -392,7 +392,7 @@ export async function deliverAgentMessage(
     // runs FIRST here, once, and is reused below.
     let early: PaneOwner | null | undefined
     let screenIdle = false
-    if (cheap && deps.screenIdle && screenIdleWaivable(cheap, deps.mirrorEntry(req.targetNodeId))) {
+    if (cheap && deps.screenIdle && screenIdleWaivable(cheap, deps.mirrorEntry(req.targetNodeId), deps.now())) {
       early = await probeWithin(() => deps.paneOwner(req.targetNodeId), probeMs)
       if (isAgentPane(early, req.targetAgentId, req.targetBinaries) === 'agent')
         screenIdle = await deps.screenIdle(req.targetNodeId).catch(() => false)
@@ -421,7 +421,8 @@ export async function deliverAgentMessage(
       target: deps.mirrorEntry(req.targetNodeId),
       tokenFilePresent: deps.tokenFilePresent(req.targetNodeId),
       targetIsRemote: req.targetIsRemote,
-      screenIdle
+      screenIdle,
+      now: deps.now()
       // `pasteAware` deliberately absent: the flag costs a second tmux round-trip and there is no
       // point paying for it to tell a rate-limited caller something it cannot act on.
     }

@@ -583,10 +583,23 @@ describe('a target that has not started yet (launch held off screen)', () => {
     expect(outcome).toEqual({ kind: 'notPermitted', reason: 'unproven-target-owner' })
   })
 
-  it('a node with no held launch and no session stays unproven', async () => {
+  it('an AGENT node with no held launch and no session waits for its cold start (a reboot ended it)', async () => {
+    // Measured on the Server Edition: after the 07:00 boot a session waited 74 minutes for a person
+    // to open the board, refused `unproven-target-owner` every minute in the meantime.
     const { deps } = unstarted({ heldLaunch: () => false })
     const { outcome } = await deliverFromControl(req(), deps)
-    expect(outcome).toEqual({ kind: 'notPermitted', reason: 'unproven-target-owner' })
+    expect(outcome.kind).toBe('targetNotStarted')
+  })
+
+  it('a plain terminal or another kind of node with no session stays unproven', async () => {
+    for (const node of [{ id: 'b1', title: 'Beta' }, { id: 'b1', title: 'Beta', agentId: 'claude', kind: 'browser' }]) {
+      const { deps } = unstarted({
+        heldLaunch: () => false,
+        projects: () => [{ id: 'p1', nodes: [{ id: 'a1', title: 'Alpha', agentId: 'claude' }, node] }]
+      })
+      const { outcome } = await deliverFromControl(req(), deps)
+      expect(outcome).toEqual({ kind: 'notPermitted', reason: 'unproven-target-owner' })
+    }
   })
 })
 

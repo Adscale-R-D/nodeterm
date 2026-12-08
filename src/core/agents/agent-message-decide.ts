@@ -197,6 +197,8 @@ export interface DeliveryFacts {
    * `screenIdleWaivable` names: a status that cannot be known, never a status that says busy.
    */
   screenIdle?: boolean
+  /** The clock the interrupt grace is measured on (`screenIdleWaivable`). Absent ⇒ `Date.now()`. */
+  now?: number
   /**
    * Did the target's pane request bracketed paste? Deliberately OPTIONAL and deliberately last.
    *
@@ -358,6 +360,7 @@ export function decidePreProbe(
     | 'tokenFilePresent'
     | 'targetIsRemote'
     | 'screenIdle'
+    | 'now'
   >
 ): AgentMessageOutcome | null {
   if (f.notPermitted) return { kind: 'notPermitted', reason: f.notPermitted }
@@ -376,7 +379,7 @@ export function decidePreProbe(
   // Identity and idleness are BOTH free — a map lookup and a local stat — so they belong here,
   // ahead of anything that touches a pane. See FIRST_PAID_DECISION.
   const refusal = identityRefusal(f) ?? idleRefusal(f.target)
-  if (refusal && f.screenIdle === true && screenIdleWaivable(refusal, f.target)) return null
+  if (refusal && f.screenIdle === true && screenIdleWaivable(refusal, f.target, f.now)) return null
   return refusal
 }
 
@@ -390,14 +393,21 @@ export function decidePreProbe(
  *    `idle_prompt`), so a message queued for it waited for a turn that only the message could start.
  *  - `targetStatusStale` on a RESTORED or EXPIRED entry: after a server restart nothing this run has
  *    observed the node, and an idle session never posts again on its own.
+ *  - `targetStatusStale` on a `done` nodeterm read off the transcript's interrupt marker
+ *    (`interruptedAt`), once `INTERRUPT_SCREEN_GRACE_MS` has passed: Claude posts no hook after an
+ *    Esc, so a node interrupted and then left alone never posts again until someone types.
  *
  * Never waived: a live busy state (`targetBusy`), a RESTORED `waiting`/`blocked`, a `done` inferred from `idle_prompt` (a node
  * holding an approval also idles), a node that never posted, a stale hook script, a missing token
- * file, or an unverified node that HAS been observed this run. The screen read itself
+ * file, or any other unverified state observed this run. The screen read itself
  * (`readClaudeIdle`) refuses a dialog, a draft and a running turn, so what it admits is exactly
  * what a verified `done` would have admitted: an agent at an empty prompt.
  */
-export function screenIdleWaivable(refusal: AgentMessageOutcome, e: MirrorEntry | undefined): boolean {
+export function screenIdleWaivable(
+  refusal: AgentMessageOutcome,
+  e: MirrorEntry | undefined,
+  now: number = Date.now()
+): boolean {
   if (!e) return false
   const fromThisRun = e.restored !== true && e.stateExpired !== true
   // A status restored as `waiting`/`blocked` says the session was in a dialog when the server went
@@ -405,8 +415,21 @@ export function screenIdleWaivable(refusal: AgentMessageOutcome, e: MirrorEntry 
   // question dialog has been captured live; a permission prompt has not).
   if (!fromThisRun && (e.state === 'waiting' || e.state === 'blocked')) return false
   if (refusal.kind === 'targetNotIdleUnknown') return !fromThisRun || e.state === undefined
-  if (refusal.kind === 'targetStatusStale') return !fromThisRun
+  if (refusal.kind === 'targetStatusStale') return !fromThisRun || interruptSettled(e, now)
   return false
+}
+
+/**
+ * How long after an Esc the idle screen may stand in for the `done` Claude never posts. An Esc is
+ * usually how a person redirects a turn, so a minute is left for them to type their own correction
+ * before a waiting message takes the prompt; if they do, that turn's verified `done` flushes it.
+ */
+export const INTERRUPT_SCREEN_GRACE_MS = 60_000
+
+/** The entry's `done` is an interrupt nodeterm read off the transcript (`MirrorEntry.interruptedAt`),
+ *  and the grace has passed. A `done` some hook POSTed, verified or not, never qualifies. */
+function interruptSettled(e: MirrorEntry, now: number): boolean {
+  return e.state === 'done' && typeof e.interruptedAt === 'number' && now - e.interruptedAt >= INTERRUPT_SCREEN_GRACE_MS
 }
 
 /**

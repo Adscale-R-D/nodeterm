@@ -157,6 +157,64 @@ describe('deliverIntegrationMessage', () => {
   })
 })
 
+describe('a node that is down after a reboot (no session, no ownership proof yet)', () => {
+  // Measured on the Server Edition (12-06): after the 07:00 boot, a session that had GRANTED itself
+  // to the sink was refused `unproven-target-owner` every minute for 74 minutes, until a person
+  // opened the board and the canvas cold-restored it. The sink cannot restart such a node.
+  const down = (over: Partial<AgentMessagingDeps> = {}) => {
+    let live = false
+    const timers: Array<{ ms: number; fn: () => void; cancelled: boolean }> = []
+    const deps = fakeDeps({
+      hasLiveSession: () => live,
+      paneOwnerProject: (id) => (live && id === 'n1' ? 'p1' : undefined),
+      mirrorEntry: () => (live ? idle : { ...idle, restored: true, stateVerified: false }),
+      composerIdle: async () => true,
+      principalRestarts: () => false,
+      ...over
+    })
+    deps.queue = createDeliveryQueue(deps, {
+      schedule: (ms, fn) => {
+        const t = { ms, fn, cancelled: false }
+        timers.push(t)
+        return () => {
+          t.cancelled = true
+        }
+      }
+    })
+    const fireWatch = async (): Promise<void> => {
+      const t = timers.filter((x) => !x.cancelled && x.ms === 60_000)[0]
+      t.cancelled = true
+      t.fn()
+      await new Promise((r) => setTimeout(r, 40))
+    }
+    return { deps, start: () => (live = true), fireWatch }
+  }
+
+  it('a node that granted itself to the principal: the send waits (24 h), and lands once the node starts', async () => {
+    const { deps, start, fireWatch } = down()
+    const { outcome } = await deliverIntegrationMessage(msg(), deps, { ttlMs: 24 * 3_600_000 })
+    expect(outcome).toMatchObject({ kind: 'queued', ttlMs: 24 * 3_600_000 })
+    expect(deps.sent).toEqual([])
+    start()
+    onMessagingAgentEvent({ nodeId: 'n1', kind: 'session', sessionPhase: 'start', verified: true }, deps.queue)
+    await fireWatch()
+    expect(deps.sent).toHaveLength(1)
+    deps.queue!.resetForTests()
+  })
+
+  it('a node the principal OPENED stays refused: that refusal is what tells it to resume the node', async () => {
+    const { deps } = down({ principalRestarts: () => true })
+    expect((await deliverIntegrationMessage(msg(), deps)).outcome).toEqual({ kind: 'notPermitted', reason: 'unproven-target-owner' })
+    deps.queue!.resetForTests()
+  })
+
+  it('a shell that cannot say who restarts the node refuses as before', async () => {
+    const { deps } = down({ principalRestarts: undefined })
+    expect((await deliverIntegrationMessage(msg(), deps)).outcome).toEqual({ kind: 'notPermitted', reason: 'unproven-target-owner' })
+    deps.queue!.resetForTests()
+  })
+})
+
 describe('a queued integration send on disk', () => {
   const entry = (sourceNodeId: string) => ({
     req: { verb: INTEGRATION_MESSAGE_VERB, sourceNodeId, targetNodeId: 'n1', sourceTitle: 'integration Sink', body: 'x', principal: 'sink', sendId: 's1' },

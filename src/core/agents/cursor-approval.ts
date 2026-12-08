@@ -211,7 +211,7 @@ export function createCursorApprovalWatch(deps: CursorApprovalWatchDeps): Cursor
 
   const emit = (nodeId: string, w: NodeWatch, state: 'blocked' | 'waiting' | 'working', verified: boolean): void => {
     const sessionId = w.sessionId
-    deps.emit({ nodeId, agentId: 'cursor', ...(sessionId ? { sessionId } : {}), kind: 'state', state, verified })
+    deps.emit({ nodeId, agentId: 'cursor', ...(sessionId ? { sessionId } : {}), kind: 'state', state, verified, coreDerived: true })
   }
 
   const schedule = (nodeId: string, w: NodeWatch, id: string, p: Pending, verified: boolean, step: number): void => {

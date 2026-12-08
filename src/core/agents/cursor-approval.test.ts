@@ -94,7 +94,7 @@ describe('createCursorApprovalWatch', () => {
     expect(readPane).toHaveBeenCalledTimes(1)
     expect(readPane).toHaveBeenCalledWith('n1')
     expect(emitted).toEqual([
-      { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'blocked', verified: true }
+      { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'blocked', verified: true, coreDerived: true }
     ])
     await vi.advanceTimersByTimeAsync(60_000)
     expect(readPane).toHaveBeenCalledTimes(1) // never polls
@@ -165,7 +165,7 @@ describe('createCursorApprovalWatch', () => {
     await vi.advanceTimersByTimeAsync(CURSOR_APPROVAL_DELAY_MS)
     expect(readPane).toHaveBeenCalledTimes(1)
     expect(emitted).toEqual([
-      { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'blocked', verified: true }
+      { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'blocked', verified: true, coreDerived: true }
     ])
     post('postToolUse', { tool_use_id: 'c1t', conversation_id: 'child-1', generation_id: 'child-1' })
     expect(emitted.map((e) => [e.state, e.sessionId])).toEqual([['blocked', 'c1'], ['working', 'c1']])
@@ -356,7 +356,7 @@ describe('createCursorApprovalWatch', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(readPane).toHaveBeenCalledTimes(1)
     expect(emitted).toEqual([
-      { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'blocked', verified: true }
+      { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'blocked', verified: true, coreDerived: true }
     ])
   })
 
@@ -444,7 +444,7 @@ describe('the AskQuestion watch', () => {
       watch.observe('n1', { hook_event_name, conversation_id: 'c1', ...extra }, true)
     return { readPane, emitted, post, watch }
   }
-  const WAITING = { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'waiting', verified: true }
+  const WAITING = { nodeId: 'n1', agentId: 'cursor', sessionId: 'c1', kind: 'state', state: 'waiting', verified: true, coreDerived: true }
 
   it('the measured Esc run: prompt, box, Esc -> waiting once, and stop ends the reads', async () => {
     const { readPane, emitted, watch } = setup(() => SHOWN)
@@ -539,7 +539,7 @@ describe('a cursor blocked through the mirror and the messaging gate', () => {
     const base = { nodeId: 'n9', agentId: 'cursor', sessionId: 'c1', kind: 'state' as const, verified: true }
     recordAgentEvent({ ...base, state: 'working', newTurn: true })
     recordAgentEvent({ ...base, state: 'working' }) // preToolUse
-    const out = recordAgentEvent({ ...base, state: 'blocked' }) // the watch's synthetic event
+    const out = recordAgentEvent({ ...base, state: 'blocked', coreDerived: true }) // the watch's synthetic event
     expect(out.state).toBe('blocked')
     const entry = mirrorEntry('n9')
     expect(entry?.state).toBe('blocked')
@@ -552,7 +552,7 @@ describe('a cursor blocked through the mirror and the messaging gate', () => {
   it('a question waiting holds until stop, and messaging refuses it meanwhile', () => {
     const base = { nodeId: 'n7', agentId: 'cursor', sessionId: 'c3', kind: 'state' as const, verified: true }
     recordAgentEvent({ ...base, state: 'working', newTurn: true })
-    expect(recordAgentEvent({ ...base, state: 'waiting' }).state).toBe('waiting') // the watch's event
+    expect(recordAgentEvent({ ...base, state: 'waiting', coreDerived: true }).state).toBe('waiting') // the watch's event
     const o = decideDelivery({ targetLive: true, pane: 'agent', target: mirrorEntry('n7'), tokenFilePresent: true, pasteAware: true })
     expect(o).toEqual({ kind: 'targetBusy', state: 'waiting' })
     recordAgentEvent({ ...base, state: 'done', errored: true }) // stop after Esc (measured: status error)

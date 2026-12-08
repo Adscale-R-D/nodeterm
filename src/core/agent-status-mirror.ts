@@ -598,7 +598,10 @@ function reduceEffectiveEntry(
     next.updatedAt = now
     next.stateVerified = proof
     if (proof) next.verifiedAt = now
-    next.clientRevision = ev.clientRevision
+    // An event nodeterm made itself (`coreDerived`) carries no stamp because no script posted it;
+    // reading that as "the node runs a script too old to stamp" refused every message as
+    // `targetHookScriptStale` (final, so a queued message was dropped) until the node's next turn.
+    if (ev.coreDerived !== true) next.clientRevision = ev.clientRevision
     delete next.sessionStarted
     delete next.stateExpired
     // Which KIND of `done` this is, recorded on the same edge as the state itself. `idle` is only
@@ -2242,7 +2245,7 @@ export function recordQuestionResult(
   const ask = state.get(nodeId)?.pendingQuestion
   if (!ask || ask.sessionId !== sessionId || ask.toolUseId !== toolUseId) return
   return recordAgentEvent({ nodeId, agentId: 'claude', sessionId, kind: 'state',
-    state: 'working', answeredQuestionId: toolUseId })
+    state: 'working', answeredQuestionId: toolUseId, coreDerived: true })
 }
 
 /**
@@ -2274,7 +2277,7 @@ export function turnInterruptEvent(
   const e = state.get(nodeId)
   if (!e || e.sessionId !== sessionId || !e.turnId || e.turnId !== turnId) return
   if (e.state !== 'working' && e.state !== 'blocked' && e.state !== 'waiting') return
-  return { nodeId, agentId: e.agentId ?? 'claude', sessionId, kind: 'state', state: 'done', interrupted: true }
+  return { nodeId, agentId: e.agentId ?? 'claude', sessionId, kind: 'state', state: 'done', interrupted: true, coreDerived: true }
 }
 
 /** `turnInterruptEvent`, recorded. The shells do NOT call this: they push `turnInterruptEvent`'s

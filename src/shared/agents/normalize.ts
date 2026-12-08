@@ -177,6 +177,14 @@ export interface NormalizedAgentEvent {
    */
   clientRevision?: number
   /**
+   * Nodeterm made this event ITSELF — read off the transcript (an interrupt marker, a question's
+   * answer) or decided by a core gate (grok's event log, cursor's approval watch) — so no hook script
+   * posted it and its missing `clientRevision` says nothing about the script the node runs. The
+   * status mirror keeps the node's recorded revision for such an event instead of clearing it.
+   * Set only by those core emitters, never by a normalizer or the hook server (a POST cannot set it).
+   */
+  coreDerived?: true
+  /**
    * Which Claude account the posting session was OBSERVED to run under, derived by the hook server
    * from the payload's `transcript_path` (claude events only). Set by the hook server, never by a
    * normalizer. A LABEL like `verified`: it drives the per-node account chip and the account-scoped

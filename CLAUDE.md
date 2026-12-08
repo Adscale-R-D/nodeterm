@@ -3643,6 +3643,18 @@ its agent status" under Hosted team relay.
     the previous id. The event is an ordinary `done` + `interrupted` (what a `Stop` with
     `is_interrupt` already produced), UNverified (a transcript read is not a hook POST), so no
     completion alert and the question/approval resets apply unchanged.
+  - **It carries `coreDerived`, so the mirror keeps the node's hook-script revision** (fork,
+    2026-12-08). `commitState` assigns `clientRevision` from the event, and an event no script
+    posted has none, so an interrupt used to read as "this node runs a script too old to stamp":
+    every message was refused `targetHookScriptStale`, which is FINAL, so the queue's flush on the
+    interrupt's own `done` DROPPED what was queued, and every send after it was refused until the
+    node's next turn (measured on the Server Edition: an Esc at 09:22:25, both queued sink updates
+    refused 09:22:26; another day, 2 h 43 min of refusals after an Esc). The four core-made state
+    emitters set it: this interrupt, `recordQuestionResult`, the grok permission gate's synthetic
+    events and cursor's approval watch. A hook POST cannot set it, and a POST with no stamp still
+    clears the revision. The interrupt's refusal is now `targetStatusStale` (queued), and the
+    message waits for the node's next verified turn: the idle screen does NOT lift it, because the
+    entry was observed this run. `core/agents/core-derived-revision.test.ts`.
   - **`--after` does NOT release on an interrupted turn** (decision, 2026-09-30): the person
     stopped it, usually to redirect it, and the dependent would start on unfinished work — #521's
     reasoning for an errored turn. It is its OWN annotation, `agentStatus.lastTurnInterrupted`

@@ -342,6 +342,7 @@ export function createGrokPermissionGate(
       kind: 'state',
       ...(ep.hookSessionId ? { sessionId: ep.hookSessionId } : {}),
       verified: false,
+      coreDerived: true,
       ...patch
     })
   }

@@ -181,6 +181,8 @@ is that consent. `ttlMs` is clamped to 1 s … 24 h (default 5 min).
 | not started yet | `queued` (long TTL) | true | `resume` |
 | no session | `targetGone` | false | `resume`, then send again |
 | pane unproven after a restart | `notPermitted`, `reason: 'unproven-target-owner'` | false | `resume`, then send again |
+| a node that granted itself, down after a machine restart | `queued` (24 h); lands once a person opens its project and the canvas restores it | true | watch the outbox; `resume` is refused for such a node |
+| an interrupted session (Esc) nobody typed into since | `queued`; lands on the next turn's end, or once the pane shows an idle prompt a minute after the Esc | true | watch the outbox |
 | node removed by a person | 404 `unknown-key` | — | treat the item as cancelled |
 | over budget (one per 10 s per node) | `rateLimited`, `retryAfterMs` | false | retry after |
 | `queue: false` and busy | `targetBusy` | false | retry on your own schedule |

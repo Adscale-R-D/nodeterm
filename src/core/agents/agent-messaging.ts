@@ -788,9 +788,11 @@ export function renderMessageOutcome(o: AgentMessageOutcome): AgentMessageReply 
       return {
         ok: false,
         error:
-          'targetNotStarted: the target was opened with its launch held (its project is not on ' +
-          'screen) and has not started yet, so there is no session to deliver into. Start it with ' +
-          `\`run --node <id>\` (or open it with --run-now next time), then send again. ${advice}`,
+          'targetNotStarted: the target has no session yet, so there is nothing to deliver into. ' +
+          'Either it was opened with its launch held (its project is not on screen): start it with ' +
+          '`run --node <id>` (or open it with --run-now next time), then send again. Or its session ' +
+          'ended with the machine and comes back when a person opens its project: send again then. ' +
+          advice,
         result: o
       }
     case 'notPermitted':
@@ -904,14 +906,21 @@ export async function runDelivery(
       // the pane the spawn will have proven. Only for NO owner and NO session — a live pane whose
       // owner is unproven or disputed stays refused, which is the security property this gate is.
       // A node that will start when a person opens its project (`awaitsColdStart`: an agent node
-      // whose session ended with the machine) waits the same way. Not for a principal that can
-      // restart the node itself: its refusal is what tells it to `resume`.
+      // whose session ended with the machine) waits the same way, for the verbs whose message is
+      // still worth reading a day later: `send`, `reply`, a principal's send and an outcome notice.
+      // Not a station FAILURE notice (its "close it" must not land after the station recovered), a
+      // board comment or `notify`; and not a principal's send to a node it can restart itself, whose
+      // refusal is what tells it to `resume`.
+      const mayWaitForStart =
+        req.verb === 'send' ||
+        req.verb === 'reply' ||
+        (!!integration &&
+          deps.principalRestarts?.(integration.principal, req.targetNodeId, integration.key) === false) ||
+        (stationNotice && (req as { outcomeNotice?: unknown }).outcomeNotice === true)
       const willStart =
         !!projectId &&
         (deps.heldLaunch?.(projectId, req.targetNodeId) === true ||
-          (awaitsColdStart(projects, projectId, req.targetNodeId) &&
-            (!integration ||
-              deps.principalRestarts?.(integration.principal, req.targetNodeId, integration.key) === false)))
+          (mayWaitForStart && awaitsColdStart(projects, projectId, req.targetNodeId)))
       if (
         projectId &&
         !owner &&

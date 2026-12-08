@@ -15,6 +15,7 @@ import {
   renderMessageOutcome,
   onMessagingAgentEvent,
   createDeliveryQueue,
+  deliverStationNotice,
   type AgentMessagingDeps
 } from '../core/agents/agent-messaging'
 import type { BoardLogEntry } from '../shared/types'
@@ -589,6 +590,17 @@ describe('a target that has not started yet (launch held off screen)', () => {
     const { deps } = unstarted({ heldLaunch: () => false })
     const { outcome } = await deliverFromControl(req(), deps)
     expect(outcome.kind).toBe('targetNotStarted')
+  })
+
+  it('only messages worth reading a day later wait: a station FAILURE notice and a notify stay refused', async () => {
+    const { deps } = unstarted({ heldLaunch: () => false })
+    // "Reassign: close it" must not land after the station recovered (the 5-minute rule).
+    const failure = await deliverStationNotice({ stationNodeId: 'a1', recipientNodeId: 'b1', body: 'failed' }, deps)
+    expect(failure).toEqual({ kind: 'notPermitted', reason: 'unproven-target-owner' })
+    const outcome = await deliverStationNotice({ stationNodeId: 'a1', recipientNodeId: 'b1', body: 'done', outcome: true }, deps)
+    expect(outcome.kind).toBe('targetNotStarted')
+    expect((await deliverFromControl(req({ verb: 'notify' }), deps)).outcome).toEqual({ kind: 'notPermitted', reason: 'unproven-target-owner' })
+    expect((await deliverFromControl(req({ verb: 'reply' }), deps)).outcome.kind).toBe('targetNotStarted')
   })
 
   it('a plain terminal or another kind of node with no session stays unproven', async () => {
